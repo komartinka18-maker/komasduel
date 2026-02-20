@@ -1,0 +1,56 @@
+-- ============================================================
+-- KOMA'S DUEL - SIMPLE & STABLE VERSION
+-- ============================================================
+
+local ScreenGui = Instance.new("ScreenGui")
+local MainFrame = Instance.new("Frame")
+local Title = Instance.new("TextLabel")
+local SpeedButton = Instance.new("TextButton")
+
+-- Beállítások
+ScreenGui.Name = "KomasDuelGui"
+ScreenGui.Parent = game:GetService("CoreGui") -- Ha ez hibát ad, írd át: game.Players.LocalPlayer.PlayerGui-ra
+
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+MainFrame.BorderSizePixel = 2
+MainFrame.BorderColor3 = Color3.fromRGB(0, 150, 255) -- Koma kékje
+MainFrame.Position = UDim2.new(0.1, 0, 0.1, 0)
+MainFrame.Size = UDim2.new(0, 200, 0, 150)
+MainFrame.Active = true
+MainFrame.Draggable = true -- Hogy tudd mozgatni
+
+Title.Name = "Title"
+Title.Parent = MainFrame
+Title.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+Title.Size = UDim2.new(1, 0, 0, 30)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "KOMA'S DUEL"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 14
+
+SpeedButton.Name = "SpeedButton"
+SpeedButton.Parent = MainFrame
+SpeedButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+SpeedButton.Position = UDim2.new(0.1, 0, 0.4, 0)
+SpeedButton.Size = UDim2.new(0.8, 0, 0, 40)
+SpeedButton.Font = Enum.Font.Gotham
+SpeedButton.Text = "Speed Boost (On/Off)"
+SpeedButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedButton.TextSize = 14
+
+-- Funkció
+local speedActive = false
+SpeedButton.MouseButton1Click:Connect(function()
+    speedActive = not speedActive
+    if speedActive then
+        game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 50
+        SpeedButton.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
+    else
+        game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 16
+        SpeedButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    end
+end)
+
+print("Koma's Duel: Saját GUI betöltve!")
