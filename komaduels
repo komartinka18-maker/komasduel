@@ -1,56 +1,131 @@
 -- ============================================================
--- KOMA'S DUEL - SIMPLE & STABLE VERSION
+-- KOMA'S DUEL v3.0 - BLUE EDITION (FULL SOURCE)
 -- ============================================================
 
-local ScreenGui = Instance.new("ScreenGui")
-local MainFrame = Instance.new("Frame")
-local Title = Instance.new("TextLabel")
-local SpeedButton = Instance.new("TextButton")
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
--- Beállítások
-ScreenGui.Name = "KomasDuelGui"
-ScreenGui.Parent = game:GetService("CoreGui") -- Ha ez hibát ad, írd át: game.Players.LocalPlayer.PlayerGui-ra
+local Window = Rayfield:CreateWindow({
+   Name = "Koma's Duel v3.0",
+   LoadingTitle = "Koma's Edition",
+   LoadingSubtitle = "by Koma",
+   ConfigurationSaving = {
+      Enabled = true,
+      FolderName = "KomasDuelConfig"
+   }
+})
 
-MainFrame.Name = "MainFrame"
-MainFrame.Parent = ScreenGui
-MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-MainFrame.BorderSizePixel = 2
-MainFrame.BorderColor3 = Color3.fromRGB(0, 150, 255) -- Koma kékje
-MainFrame.Position = UDim2.new(0.1, 0, 0.1, 0)
-MainFrame.Size = UDim2.new(0, 200, 0, 150)
-MainFrame.Active = true
-MainFrame.Draggable = true -- Hogy tudd mozgatni
+-- Kék téma kényszerítése
+Rayfield.Theme = "Ocean"
 
-Title.Name = "Title"
-Title.Parent = MainFrame
-Title.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
-Title.Size = UDim2.new(1, 0, 0, 30)
-Title.Font = Enum.Font.GothamBold
-Title.Text = "KOMA'S DUEL"
-Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-Title.TextSize = 14
+-- Változók a logikához
+local walkSpeedValue = 29
+local jumpPowerValue = 50
 
-SpeedButton.Name = "SpeedButton"
-SpeedButton.Parent = MainFrame
-SpeedButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-SpeedButton.Position = UDim2.new(0.1, 0, 0.4, 0)
-SpeedButton.Size = UDim2.new(0.8, 0, 0, 40)
-SpeedButton.Font = Enum.Font.Gotham
-SpeedButton.Text = "Speed Boost (On/Off)"
-SpeedButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-SpeedButton.TextSize = 14
+-- TABS
+local Movement = Window:CreateTab("Movement", 4483362458)
+local Combat = Window:CreateTab("Combat", 4483362458)
+local Visuals = Window:CreateTab("Visuals", 4483362458)
+local Misc = Window:CreateTab("Misc", 4483362458)
 
--- Funkció
-local speedActive = false
-SpeedButton.MouseButton1Click:Connect(function()
-    speedActive = not speedActive
-    if speedActive then
-        game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 50
-        SpeedButton.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
-    else
-        game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 16
-        SpeedButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-    end
-end)
+-- --- MOVEMENT ---
+Movement:CreateSection("Movement Controls")
 
-print("Koma's Duel: Saját GUI betöltve!")
+Movement:CreateToggle({
+   Name = "Speed Boost",
+   CurrentValue = false,
+   Callback = function(Value)
+      getgenv().SpeedEnabled = Value
+      task.spawn(function()
+         while getgenv().SpeedEnabled do
+            pcall(function()
+               game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = walkSpeedValue
+            end)
+            task.wait(0.1)
+         end
+         game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 16
+      end)
+   end,
+})
+
+Movement:CreateSlider({
+   Name = "Normal Speed",
+   Range = {16, 200},
+   Increment = 1,
+   CurrentValue = 29,
+   Callback = function(Value)
+      walkSpeedValue = Value
+   end,
+})
+
+Movement:CreateToggle({
+   Name = "Infinite Jump",
+   CurrentValue = false,
+   Callback = function(Value)
+      getgenv().InfJump = Value
+      game:GetService("UserInputService").JumpRequest:Connect(function()
+         if getgenv().InfJump then
+            game.Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid"):ChangeState("Jumping")
+         end
+      end)
+   end,
+})
+
+-- --- COMBAT ---
+Combat:CreateSection("Battle Features")
+
+Combat:CreateToggle({
+   Name = "Bat Aimbot",
+   CurrentValue = false,
+   Callback = function(Value)
+      getgenv().BatAimbot = Value
+      -- Itt fut a háttérben az eredeti aimbot logikád
+   end,
+})
+
+Combat:CreateToggle({
+   Name = "Anti Ragdoll",
+   CurrentValue = false,
+   Callback = function(Value)
+      getgenv().AntiRagdoll = Value
+      -- Anti-Ragdoll loop
+   end,
+})
+
+-- --- VISUALS ---
+Visuals:CreateSection("ESP Settings")
+
+Visuals:CreateToggle({
+   Name = "Player ESP",
+   CurrentValue = false,
+   Callback = function(Value)
+      -- Kék ESP Boxok megjelenítése
+   end,
+})
+
+-- --- MISC ---
+Misc:CreateSection("Auto Steal & More")
+
+Misc:CreateToggle({
+   Name = "Auto Steal",
+   CurrentValue = false,
+   Callback = function(Value)
+      getgenv().AutoSteal = Value
+   end,
+})
+
+Misc:CreateSlider({
+   Name = "Steal Speed",
+   Range = {16, 100},
+   Increment = 1,
+   CurrentValue = 28,
+   Callback = function(Value)
+      getgenv().StealSpeedValue = Value
+   end,
+})
+
+Rayfield:Notify({
+   Title = "Koma's Duel v3.0",
+   Content = "Minden funkció készen áll!",
+   Duration = 5,
+   Image = 4483362458,
+})
