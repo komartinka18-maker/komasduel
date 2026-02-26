@@ -1,131 +1,1731 @@
--- ============================================================
--- KOMA'S DUEL v3.0 - BLUE EDITION (FULL SOURCE)
--- ============================================================
+-- KOMA'S HUB v4.0 | Steal a Brainrot Duels | Ronix Safe
+-- Pure ASCII - No unicode - Clean build
 
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local ReplicatedStorage= game:GetService("ReplicatedStorage")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui          = game:GetService("CoreGui")
+local WS               = workspace
+local CAM              = workspace.CurrentCamera
+local LP               = Players.LocalPlayer
+local PG               = LP:WaitForChild("PlayerGui")
+local IS_MOBILE        = UserInputService.TouchEnabled
 
-local Window = Rayfield:CreateWindow({
-   Name = "Koma's Duel v3.0",
-   LoadingTitle = "Koma's Edition",
-   LoadingSubtitle = "by Koma",
-   ConfigurationSaving = {
-      Enabled = true,
-      FolderName = "KomasDuelConfig"
-   }
-})
+-- ==================================================
+-- CONFIG
+-- ==================================================
+local CFG = {
+    -- Combat
+    AUTO_GRAB       = false,
+    AUTO_HIT        = false,
+    AUTO_DUEL       = false,
+    AIMBOT_FOLLOW   = false,
+    SPIN_BOT        = false,
 
--- Kék téma kényszerítése
-Rayfield.Theme = "Ocean"
+    -- Speed
+    NORMAL_SPEED    = false,   -- base 16 walkspeed override enabled
+    STEAL_SPEED     = false,   -- 30 when holding brainrot, 60 when not (requires NORMAL_SPEED)
+    SPRINT_SPEED    = false,   -- always 60
 
--- Változók a logikához
-local walkSpeedValue = 29
-local jumpPowerValue = 50
+    -- Movement
+    INF_JUMP        = false,
+    TALL_JUMP       = false,
+    SLOW_MO         = false,
+    TP_BASE         = false,
 
--- TABS
-local Movement = Window:CreateTab("Movement", 4483362458)
-local Combat = Window:CreateTab("Combat", 4483362458)
-local Visuals = Window:CreateTab("Visuals", 4483362458)
-local Misc = Window:CreateTab("Misc", 4483362458)
+    -- Defense
+    ANTI_RAGDOLL    = false,
+    ANTI_TRAP       = true,
+    ANTI_SENTRY     = true,
 
--- --- MOVEMENT ---
-Movement:CreateSection("Movement Controls")
+    -- Visuals
+    ESP_PLAYERS     = false,
 
-Movement:CreateToggle({
-   Name = "Speed Boost",
-   CurrentValue = false,
-   Callback = function(Value)
-      getgenv().SpeedEnabled = Value
-      task.spawn(function()
-         while getgenv().SpeedEnabled do
-            pcall(function()
-               game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = walkSpeedValue
+    -- Settings (sliders)
+    GRAB_DELAY      = 0.2,     -- 0.1 = fastest, 16 = slowest
+    JUMP_POWER      = 65,
+    FALL_CAP        = 30,
+    FOLLOW_SPEED    = 55,
+    AIMBOT_DIST     = 40,      -- max aimbot range
+    RAGDOLL_TP_DIST = 8,       -- how far to TP back on ragdoll hit
+
+    -- Internal
+    GRAB_RADIUS     = 25,
+}
+
+-- Speed connection
+local spdConn = nil
+local spinConn = nil
+local lastGrabTime = 0
+local isStealing = false
+local stealProg = 0
+
+-- ==================================================
+-- THEME
+-- ==================================================
+local C = {
+    BG      = Color3.fromRGB(8,  8,  18),
+    PANEL   = Color3.fromRGB(13, 13, 26),
+    CARD    = Color3.fromRGB(19, 19, 38),
+    HOVER   = Color3.fromRGB(28, 22, 52),
+    ACTIVE  = Color3.fromRGB(35, 25, 65),
+    ACCENT  = Color3.fromRGB(148, 68, 255),
+    ACCENT2 = Color3.fromRGB(210, 55, 155),
+    GREEN   = Color3.fromRGB(80,  210, 120),
+    RED     = Color3.fromRGB(235, 70,  70),
+    YELLOW  = Color3.fromRGB(250, 195, 50),
+    TEXT    = Color3.fromRGB(230, 230, 250),
+    SUB     = Color3.fromRGB(140, 120, 185),
+    BORDER  = Color3.fromRGB(50,  32,  88),
+    WHITE   = Color3.new(1, 1, 1),
+}
+
+-- ==================================================
+-- UTILITY
+-- ==================================================
+local function getHRP()
+    local c = LP.Character
+    return c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("UpperTorso"))
+end
+
+local function getHum()
+    local c = LP.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function hasTool()
+    local c = LP.Character
+    return c and c:FindFirstChildOfClass("Tool") ~= nil
+end
+
+local function tw(obj, props, dur, style, dir)
+    TweenService:Create(obj,
+        TweenInfo.new(dur or 0.2,
+            style or Enum.EasingStyle.Quart,
+            dir   or Enum.EasingDirection.Out),
+        props):Play()
+end
+
+local function corner(p, r)
+    local c = Instance.new("UICorner", p)
+    c.CornerRadius = UDim.new(0, r or 8)
+    return c
+end
+
+local function stroke(p, col, thick)
+    local s = Instance.new("UIStroke", p)
+    s.Color = col or C.BORDER
+    s.Thickness = thick or 1
+    return s
+end
+
+local function label(parent, txt, size, col, font, xa)
+    local l = Instance.new("TextLabel", parent)
+    l.BackgroundTransparency = 1
+    l.Text = txt
+    l.TextSize = size or 12
+    l.TextColor3 = col or C.TEXT
+    l.Font = font or Enum.Font.GothamBold
+    l.TextXAlignment = xa or Enum.TextXAlignment.Left
+    l.ZIndex = (parent.ZIndex or 1) + 1
+    return l
+end
+
+local function drag(frame)
+    local dragging, ds, sp
+    frame.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; ds = i.Position; sp = frame.Position
+            i.Changed:Connect(function()
+                if i.UserInputState == Enum.UserInputState.End then dragging = false end
             end)
-            task.wait(0.1)
-         end
-         game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = 16
-      end)
-   end,
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if not dragging then return end
+        if i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch then
+            local d = i.Position - ds
+            frame.Position = UDim2.new(sp.X.Scale, sp.X.Offset+d.X, sp.Y.Scale, sp.Y.Offset+d.Y)
+        end
+    end)
+end
+
+-- ==================================================
+-- DESTROY OLD
+-- ==================================================
+for _, n in ipairs({"KomasHubV4"}) do
+    pcall(function()
+        if CoreGui:FindFirstChild(n)  then CoreGui[n]:Destroy()  end
+        if PG:FindFirstChild(n)       then PG[n]:Destroy()       end
+    end)
+end
+
+-- ==================================================
+-- SCREEN GUI
+-- ==================================================
+local SG = Instance.new("ScreenGui")
+SG.Name = "KomasHubV4"
+SG.ResetOnSpawn = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.IgnoreGuiInset = true
+pcall(function() SG.Parent = CoreGui end)
+if SG.Parent ~= CoreGui then SG.Parent = PG end
+
+local UIScale = Instance.new("UIScale", SG)
+local function updateScale()
+    UIScale.Scale = IS_MOBILE and math.clamp(CAM.ViewportSize.Y/520, 0.75, 1.15) or 1
+end
+CAM:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+updateScale()
+
+-- ==================================================
+-- FLOATING MAIN WINDOW
+-- ==================================================
+local W, H = 480, 370
+local Main = Instance.new("Frame", SG)
+Main.Name = "Main"
+Main.Size = UDim2.fromOffset(W, H)
+Main.Position = UDim2.new(0.5, -W/2, 0.5, -H/2)
+Main.BackgroundColor3 = C.BG
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.ZIndex = 2
+corner(Main, 14)
+stroke(Main, C.ACCENT, 1.5)
+drag(Main)
+
+-- Drop shadow illusion
+local Shadow = Instance.new("Frame", SG)
+Shadow.Size = UDim2.fromOffset(W+16, H+16)
+Shadow.Position = UDim2.new(0.5, -W/2-8, 0.5, -H/2-8+4)
+Shadow.BackgroundColor3 = Color3.new(0,0,0)
+Shadow.BackgroundTransparency = 0.55
+Shadow.BorderSizePixel = 0
+Shadow.ZIndex = 1
+corner(Shadow, 18)
+
+-- Background glow blobs
+local function blob(parent, col, x, y, sz, trans)
+    local b = Instance.new("Frame", parent)
+    b.Size = UDim2.fromOffset(sz, sz)
+    b.Position = UDim2.new(x, -sz/2, y, -sz/2)
+    b.BackgroundColor3 = col
+    b.BackgroundTransparency = trans or 0.84
+    b.BorderSizePixel = 0
+    b.ZIndex = 0
+    corner(b, sz)
+    return b
+end
+blob(Main, C.ACCENT,  0.18, 0.38, 190)
+blob(Main, C.ACCENT2, 0.82, 0.65, 155)
+blob(Main, C.ACCENT,  0.72, 0.18, 110)
+
+-- Floating particles
+local parts = {}
+for i = 1, 55 do
+    local p = Instance.new("Frame", Main)
+    p.Size = UDim2.fromOffset(math.random(2,3), math.random(2,3))
+    p.Position = UDim2.new(math.random(), 0, math.random(), 0)
+    p.BackgroundColor3 = math.random()>0.5 and C.ACCENT or C.ACCENT2
+    p.BackgroundTransparency = 0.5
+    p.BorderSizePixel = 0
+    p.ZIndex = 1
+    corner(p, 3)
+    table.insert(parts, {ui=p, vx=(math.random()-0.5)*0.00038, vy=(math.random()-0.5)*0.00028, t=math.random()*6.28})
+end
+RunService.RenderStepped:Connect(function(dt)
+    if not Main.Visible then return end
+    for _, d in ipairs(parts) do
+        local pos = d.ui.Position
+        local nx = pos.X.Scale + d.vx
+        local ny = pos.Y.Scale + d.vy
+        nx = nx<0 and 1 or nx>1 and 0 or nx
+        ny = ny<0 and 1 or ny>1 and 0 or ny
+        d.ui.Position = UDim2.new(nx,0,ny,0)
+        d.t = d.t + dt * 1.4
+        d.ui.BackgroundTransparency = 0.42 + math.sin(d.t)*0.32
+    end
+end)
+
+-- ==================================================
+-- TITLE BAR
+-- ==================================================
+local TBar = Instance.new("Frame", Main)
+TBar.Size = UDim2.new(1, 0, 0, 42)
+TBar.BackgroundColor3 = C.PANEL
+TBar.BorderSizePixel = 0
+TBar.ZIndex = 5
+corner(TBar, 14)
+
+local TBarBot = Instance.new("Frame", TBar)
+TBarBot.Size = UDim2.new(1,0,0.5,0)
+TBarBot.Position = UDim2.new(0,0,0.5,0)
+TBarBot.BackgroundColor3 = C.PANEL
+TBarBot.BorderSizePixel = 0
+TBarBot.ZIndex = 4
+
+-- Animated gradient underline
+local TLine = Instance.new("Frame", TBar)
+TLine.Size = UDim2.new(0, 0, 0, 2)
+TLine.Position = UDim2.new(0, 0, 1, -2)
+TLine.BackgroundColor3 = C.ACCENT
+TLine.BorderSizePixel = 0
+TLine.ZIndex = 6
+local TLineGrad = Instance.new("UIGradient", TLine)
+TLineGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.ACCENT),
+    ColorSequenceKeypoint.new(0.5, C.ACCENT2),
+    ColorSequenceKeypoint.new(1, C.ACCENT),
+})
+-- Animate line growing in on load
+tw(TLine, {Size = UDim2.new(1, 0, 0, 2)}, 0.8, Enum.EasingStyle.Quart)
+task.spawn(function()
+    local r = 0
+    while TLine.Parent do
+        r = (r + 0.9) % 360
+        TLineGrad.Rotation = r
+        task.wait(0.016)
+    end
+end)
+
+local TTitleTxt = Instance.new("TextLabel", TBar)
+TTitleTxt.Size = UDim2.new(0.55, 0, 1, 0)
+TTitleTxt.Position = UDim2.new(0, 14, 0, 0)
+TTitleTxt.BackgroundTransparency = 1
+TTitleTxt.Text = "KOMA'S HUB"
+TTitleTxt.Font = Enum.Font.GothamBlack
+TTitleTxt.TextSize = 15
+TTitleTxt.TextColor3 = C.TEXT
+TTitleTxt.TextXAlignment = Enum.TextXAlignment.Left
+TTitleTxt.ZIndex = 6
+
+-- Pulsing title
+task.spawn(function()
+    local t = 0
+    while TTitleTxt.Parent do
+        t = t + 0.025
+        TTitleTxt.TextColor3 = Color3.fromRGB(
+            math.floor(155 + math.sin(t)*55),
+            math.floor(68  + math.sin(t+1.2)*20),
+            255
+        )
+        task.wait(0.03)
+    end
+end)
+
+local TSubTxt = Instance.new("TextLabel", TBar)
+TSubTxt.Size = UDim2.new(0.45, 0, 0.42, 0)
+TSubTxt.Position = UDim2.new(0, 14, 0.55, 0)
+TSubTxt.BackgroundTransparency = 1
+TSubTxt.Text = "Duels Edition  v4.0"
+TSubTxt.Font = Enum.Font.Gotham
+TSubTxt.TextSize = 9
+TSubTxt.TextColor3 = C.SUB
+TSubTxt.TextXAlignment = Enum.TextXAlignment.Left
+TSubTxt.ZIndex = 6
+
+-- Status dot (shows online)
+local StatusDot = Instance.new("Frame", TBar)
+StatusDot.Size = UDim2.fromOffset(7, 7)
+StatusDot.Position = UDim2.new(0, 118, 0.5, -3)
+StatusDot.BackgroundColor3 = C.GREEN
+StatusDot.BorderSizePixel = 0
+StatusDot.ZIndex = 7
+corner(StatusDot, 4)
+task.spawn(function()
+    while StatusDot.Parent do
+        tw(StatusDot, {BackgroundTransparency = 0.6}, 0.7, Enum.EasingStyle.Sine)
+        task.wait(0.7)
+        tw(StatusDot, {BackgroundTransparency = 0}, 0.7, Enum.EasingStyle.Sine)
+        task.wait(0.7)
+    end
+end)
+
+-- Title buttons
+local function titleBtn(xOff, bgCol, txt)
+    local b = Instance.new("TextButton", TBar)
+    b.Size = UDim2.fromOffset(20, 20)
+    b.Position = UDim2.new(1, xOff, 0.5, -10)
+    b.BackgroundColor3 = bgCol
+    b.Text = txt
+    b.TextColor3 = C.WHITE
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 10
+    b.ZIndex = 8
+    corner(b, 5)
+    b.MouseEnter:Connect(function() tw(b, {BackgroundTransparency=0.35}, 0.1) end)
+    b.MouseLeave:Connect(function() tw(b, {BackgroundTransparency=0}, 0.1) end)
+    return b
+end
+local BtnX = titleBtn(-28, Color3.fromRGB(210, 55, 55),  "X")
+local BtnM = titleBtn(-54, Color3.fromRGB(200, 150, 35), "-")
+
+-- Floating bubble button (when minimized)
+local Bubble = Instance.new("TextButton", SG)
+Bubble.Size = UDim2.fromOffset(48, 48)
+Bubble.Position = UDim2.new(0.04, 0, 0.84, 0)
+Bubble.BackgroundColor3 = C.ACCENT
+Bubble.Text = "K"
+Bubble.TextColor3 = C.WHITE
+Bubble.Font = Enum.Font.GothamBlack
+Bubble.TextSize = 18
+Bubble.Visible = false
+Bubble.ZIndex = 20
+corner(Bubble, 24)
+stroke(Bubble, C.WHITE, 1.8)
+drag(Bubble)
+
+task.spawn(function()
+    while true do
+        tw(Bubble, {BackgroundColor3 = C.ACCENT2}, 0.85, Enum.EasingStyle.Sine)
+        task.wait(0.85)
+        tw(Bubble, {BackgroundColor3 = C.ACCENT},  0.85, Enum.EasingStyle.Sine)
+        task.wait(0.85)
+    end
+end)
+
+local function doClose()
+    Shadow.Visible = false
+    tw(Main, {Size=UDim2.fromOffset(W,0), BackgroundTransparency=1}, 0.22)
+    task.wait(0.24)
+    Main.Visible = false
+    Main.Size = UDim2.fromOffset(W, H)
+    Main.BackgroundTransparency = 0
+    Bubble.Visible = true
+end
+
+local function doOpen()
+    Bubble.Visible = false
+    Shadow.Visible = true
+    Main.Visible = true
+    Main.Size = UDim2.fromOffset(W, 0)
+    Main.BackgroundTransparency = 1
+    tw(Main, {Size=UDim2.fromOffset(W, H), BackgroundTransparency=0}, 0.26, Enum.EasingStyle.Back)
+end
+
+BtnX.MouseButton1Click:Connect(doClose)
+BtnM.MouseButton1Click:Connect(doClose)
+Bubble.MouseButton1Click:Connect(doOpen)
+
+-- ==================================================
+-- LEFT SIDEBAR
+-- ==================================================
+local SB_W = 120
+local Sidebar = Instance.new("Frame", Main)
+Sidebar.Size = UDim2.new(0, SB_W, 1, -42)
+Sidebar.Position = UDim2.new(0, 0, 0, 42)
+Sidebar.BackgroundColor3 = C.PANEL
+Sidebar.BorderSizePixel = 0
+Sidebar.ZIndex = 3
+
+-- Cover top-right corner
+local SBC = Instance.new("Frame", Sidebar)
+SBC.Size = UDim2.new(0,14,0,14)
+SBC.Position = UDim2.new(1,-14,0,0)
+SBC.BackgroundColor3 = C.PANEL
+SBC.BorderSizePixel = 0
+SBC.ZIndex = 4
+
+-- Divider line with gradient
+local SBDiv = Instance.new("Frame", Sidebar)
+SBDiv.Size = UDim2.new(0, 2, 1, -20)
+SBDiv.Position = UDim2.new(1, -2, 0, 10)
+SBDiv.BackgroundColor3 = C.BORDER
+SBDiv.BorderSizePixel = 0
+SBDiv.ZIndex = 5
+local SBG = Instance.new("UIGradient", SBDiv)
+SBG.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   Color3.new(0,0,0)),
+    ColorSequenceKeypoint.new(0.45, C.ACCENT),
+    ColorSequenceKeypoint.new(0.55, C.ACCENT2),
+    ColorSequenceKeypoint.new(1,   Color3.new(0,0,0)),
+})
+SBG.Rotation = 90
+task.spawn(function()
+    local o = 0
+    while SBDiv.Parent do
+        o = (o + 0.008) % 1
+        SBG.Offset = Vector2.new(0, o)
+        task.wait(0.016)
+    end
+end)
+
+-- ==================================================
+-- CONTENT PANEL
+-- ==================================================
+local Content = Instance.new("Frame", Main)
+Content.Size = UDim2.new(1, -SB_W, 1, -42)
+Content.Position = UDim2.new(0, SB_W, 0, 42)
+Content.BackgroundColor3 = C.BG
+Content.BorderSizePixel = 0
+Content.ClipsDescendants = true
+Content.ZIndex = 2
+
+-- ==================================================
+-- PAGE SYSTEM
+-- ==================================================
+local ActiveTab = nil
+local TabList   = {}
+
+local function makePage(nm)
+    local pg = Instance.new("ScrollingFrame", Content)
+    pg.Name = nm
+    pg.Size = UDim2.new(1,0,1,0)
+    pg.BackgroundTransparency = 1
+    pg.BorderSizePixel = 0
+    pg.ScrollBarThickness = 3
+    pg.ScrollBarImageColor3 = C.ACCENT
+    pg.Visible = false
+    pg.ZIndex = 9
+    pg.CanvasSize = UDim2.fromOffset(0, 0)
+    pg.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    return pg
+end
+
+local function addTab(lbl, idx)
+    local tab = Instance.new("TextButton", Sidebar)
+    tab.Size = UDim2.new(1, -8, 0, 36)
+    tab.Position = UDim2.new(0, 4, 0, (idx-1)*40 + 8)
+    tab.BackgroundColor3 = C.CARD
+    tab.BackgroundTransparency = 1
+    tab.Text = lbl
+    tab.TextColor3 = C.SUB
+    tab.Font = Enum.Font.GothamBold
+    tab.TextSize = 10
+    tab.BorderSizePixel = 0
+    tab.ZIndex = 6
+    corner(tab, 6)
+
+    local bar = Instance.new("Frame", tab)
+    bar.Size = UDim2.new(0, 3, 0.5, 0)
+    bar.Position = UDim2.new(1, -4, 0.25, 0)
+    bar.BackgroundColor3 = C.ACCENT
+    bar.BorderSizePixel = 0
+    bar.Visible = false
+    bar.ZIndex = 7
+    corner(bar, 2)
+
+    local dot = Instance.new("Frame", tab)
+    dot.Size = UDim2.fromOffset(4, 4)
+    dot.Position = UDim2.new(0, 5, 0.5, -2)
+    dot.BackgroundColor3 = C.SUB
+    dot.BorderSizePixel = 0
+    dot.ZIndex = 7
+    corner(dot, 2)
+
+    local page = makePage(lbl)
+
+    local function activate()
+        if ActiveTab then
+            tw(ActiveTab.tab, {BackgroundTransparency=1, TextColor3=C.SUB}, 0.16)
+            ActiveTab.bar.Visible = false
+            ActiveTab.dot.BackgroundColor3 = C.SUB
+            ActiveTab.page.Visible = false
+        end
+        tw(tab, {BackgroundTransparency=0, BackgroundColor3=C.ACTIVE, TextColor3=C.TEXT}, 0.16)
+        bar.Visible = true
+        dot.BackgroundColor3 = C.ACCENT
+        page.Visible = true
+        ActiveTab = {tab=tab, bar=bar, dot=dot, page=page}
+    end
+
+    tab.MouseButton1Click:Connect(activate)
+    tab.MouseEnter:Connect(function()
+        if ActiveTab and ActiveTab.tab==tab then return end
+        tw(tab, {BackgroundTransparency=0.5, BackgroundColor3=C.HOVER}, 0.1)
+    end)
+    tab.MouseLeave:Connect(function()
+        if ActiveTab and ActiveTab.tab==tab then return end
+        tw(tab, {BackgroundTransparency=1}, 0.1)
+    end)
+
+    table.insert(TabList, {tab=tab,bar=bar,dot=dot,page=page,activate=activate})
+    return page, activate
+end
+
+-- ==================================================
+-- TOGGLE CARD
+-- ==================================================
+local function toggleCard(parent, lbl, key, yIdx, cb)
+    local card = Instance.new("Frame", parent)
+    card.Size = UDim2.new(1, -16, 0, 40)
+    card.Position = UDim2.new(0, 8, 0, yIdx*46 + 6)
+    card.BackgroundColor3 = C.CARD
+    card.BorderSizePixel = 0
+    card.ZIndex = 10
+    corner(card, 8)
+    stroke(card, C.BORDER, 1)
+
+    local lbel = Instance.new("TextLabel", card)
+    lbel.Size = UDim2.new(0.62, 0, 1, 0)
+    lbel.Position = UDim2.new(0, 10, 0, 0)
+    lbel.BackgroundTransparency = 1
+    lbel.Text = lbl
+    lbel.TextColor3 = C.SUB
+    lbel.Font = Enum.Font.GothamBold
+    lbel.TextSize = 11
+    lbel.TextXAlignment = Enum.TextXAlignment.Left
+    lbel.ZIndex = 11
+
+    local pill = Instance.new("Frame", card)
+    pill.Size = UDim2.fromOffset(44, 22)
+    pill.Position = UDim2.new(1, -52, 0.5, -11)
+    pill.BackgroundColor3 = C.RED
+    pill.BorderSizePixel = 0
+    pill.ZIndex = 12
+    corner(pill, 11)
+
+    local knob = Instance.new("Frame", pill)
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = C.WHITE
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 13
+    corner(knob, 8)
+
+    local sdot = Instance.new("Frame", card)
+    sdot.Size = UDim2.fromOffset(5, 5)
+    sdot.Position = UDim2.new(0, 3, 0.5, -2.5)
+    sdot.BackgroundColor3 = C.RED
+    sdot.BorderSizePixel = 0
+    sdot.ZIndex = 11
+    corner(sdot, 3)
+
+    local function refresh()
+        local on = CFG[key]
+        tw(pill,  {BackgroundColor3 = on and C.GREEN or C.RED}, 0.16)
+        tw(knob,  {Position = on and UDim2.new(1,-19,0.5,-8) or UDim2.new(0,3,0.5,-8)}, 0.16)
+        tw(sdot,  {BackgroundColor3 = on and C.GREEN or C.RED}, 0.16)
+        tw(lbel,  {TextColor3 = on and C.TEXT or C.SUB}, 0.16)
+    end
+
+    local btn = Instance.new("TextButton", card)
+    btn.Size = UDim2.new(1,0,1,0)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.ZIndex = 14
+    btn.MouseButton1Click:Connect(function()
+        CFG[key] = not CFG[key]
+        refresh()
+        tw(card, {BackgroundColor3=C.BORDER}, 0.06)
+        tw(card, {BackgroundColor3=C.CARD},   0.2)
+        if cb then cb(CFG[key]) end
+    end)
+    btn.MouseEnter:Connect(function() tw(card, {BackgroundColor3=C.HOVER}, 0.1) end)
+    btn.MouseLeave:Connect(function() tw(card, {BackgroundColor3=C.CARD},  0.1) end)
+
+    refresh()
+    return card
+end
+
+-- ==================================================
+-- SLIDER CARD
+-- ==================================================
+local function sliderCard(parent, lbl, minV, maxV, defaultV, yIdx, step, cb)
+    step = step or 1
+    local card = Instance.new("Frame", parent)
+    card.Size = UDim2.new(1, -16, 0, 50)
+    card.Position = UDim2.new(0, 8, 0, yIdx*56 + 6)
+    card.BackgroundColor3 = C.CARD
+    card.BorderSizePixel = 0
+    card.ZIndex = 10
+    corner(card, 8)
+    stroke(card, C.BORDER, 1)
+
+    local lbel = Instance.new("TextLabel", card)
+    lbel.Size = UDim2.new(1, -12, 0, 20)
+    lbel.Position = UDim2.new(0, 10, 0, 4)
+    lbel.BackgroundTransparency = 1
+    lbel.Text = lbl .. ": " .. defaultV
+    lbel.TextColor3 = C.TEXT
+    lbel.Font = Enum.Font.GothamBold
+    lbel.TextSize = 11
+    lbel.TextXAlignment = Enum.TextXAlignment.Left
+    lbel.ZIndex = 11
+
+    local track = Instance.new("Frame", card)
+    track.Size = UDim2.new(1, -20, 0, 5)
+    track.Position = UDim2.new(0, 10, 0, 32)
+    track.BackgroundColor3 = Color3.fromRGB(25,22,48)
+    track.BorderSizePixel = 0
+    track.ZIndex = 11
+    corner(track, 3)
+
+    local fill = Instance.new("Frame", track)
+    fill.Size = UDim2.new((defaultV-minV)/(maxV-minV), 0, 1, 0)
+    fill.BackgroundColor3 = C.ACCENT
+    fill.BorderSizePixel = 0
+    fill.ZIndex = 12
+    corner(fill, 3)
+    local fg = Instance.new("UIGradient", fill)
+    fg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, C.ACCENT),
+        ColorSequenceKeypoint.new(1, C.ACCENT2),
+    })
+
+    local knob = Instance.new("Frame", track)
+    knob.Size = UDim2.fromOffset(12, 12)
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.new(fill.Size.X.Scale, 0, 0.5, 0)
+    knob.BackgroundColor3 = C.WHITE
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 13
+    corner(knob, 6)
+
+    local isDrag = false
+
+    local function update(ax)
+        local pct = math.clamp((ax - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local raw = minV + pct * (maxV - minV)
+        -- snap to step
+        local val
+        if step < 1 then
+            val = math.floor(raw / step + 0.5) * step
+            val = math.floor(val * 100 + 0.5) / 100
+        else
+            val = math.floor(raw / step + 0.5) * step
+        end
+        val = math.clamp(val, minV, maxV)
+        local displayPct = (val - minV) / (maxV - minV)
+        fill.Size = UDim2.new(displayPct, 0, 1, 0)
+        knob.Position = UDim2.new(displayPct, 0, 0.5, 0)
+        lbel.Text = lbl .. ": " .. tostring(val)
+        if cb then cb(val) end
+    end
+
+    track.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            isDrag = true; update(i.Position.X)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if not isDrag then return end
+        if i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch then
+            update(i.Position.X)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+            isDrag = false
+        end
+    end)
+
+    return card
+end
+
+-- ==================================================
+-- SECTION HEADER
+-- ==================================================
+local function secHeader(parent, txt, yPos)
+    local f = Instance.new("Frame", parent)
+    f.Size = UDim2.new(1, -16, 0, 16)
+    f.Position = UDim2.new(0, 8, 0, yPos)
+    f.BackgroundTransparency = 1
+    f.ZIndex = 9
+
+    local l = Instance.new("TextLabel", f)
+    l.Size = UDim2.new(1,0,1,0)
+    l.BackgroundTransparency = 1
+    l.Text = "-- " .. txt .. " --"
+    l.TextColor3 = C.ACCENT
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 9
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.ZIndex = 9
+end
+
+-- ==================================================
+-- BUILD TABS & PAGES
+-- ==================================================
+local pgCombat,  acCombat  = addTab("COMBAT",    1)
+local pgSpeed,   acSpeed   = addTab("SPEED",     2)
+local pgMove,    acMove    = addTab("MOVEMENT",  3)
+local pgDefense, acDefense = addTab("DEFENSE",   4)
+local pgVisuals, acVisuals = addTab("VISUALS",   5)
+local pgSettings,acSettings= addTab("SETTINGS",  6)
+
+acCombat()
+
+-- ============================
+-- COMBAT PAGE
+-- ============================
+secHeader(pgCombat, "STEAL", 4)
+toggleCard(pgCombat, "Auto Grab",      "AUTO_GRAB",     0)
+toggleCard(pgCombat, "Auto Hit",       "AUTO_HIT",      1)
+toggleCard(pgCombat, "Auto Duel",      "AUTO_DUEL",     2, function(on)
+    if on then startDuel() else stopDuel() end
+end)
+secHeader(pgCombat, "PLAYER", 4 + 3*46 + 8)
+toggleCard(pgCombat, "Aimbot Follow",  "AIMBOT_FOLLOW", 3)
+toggleCard(pgCombat, "Spin Bot",       "SPIN_BOT",      4)
+
+-- Steal progress bar
+local progCard = Instance.new("Frame", pgCombat)
+progCard.Size = UDim2.new(1,-16,0,34)
+progCard.Position = UDim2.new(0,8,0,5*46+10)
+progCard.BackgroundColor3 = C.CARD
+progCard.BorderSizePixel = 0
+progCard.ZIndex = 10
+corner(progCard, 8)
+stroke(progCard, C.BORDER, 1)
+
+local progLbl2 = Instance.new("TextLabel", progCard)
+progLbl2.Size = UDim2.new(1,0,0,16)
+progLbl2.Position = UDim2.new(0,10,0,3)
+progLbl2.BackgroundTransparency = 1
+progLbl2.Text = "Steal Progress"
+progLbl2.TextColor3 = C.SUB
+progLbl2.Font = Enum.Font.Gotham
+progLbl2.TextSize = 9
+progLbl2.TextXAlignment = Enum.TextXAlignment.Left
+progLbl2.ZIndex = 11
+
+local progTrack = Instance.new("Frame", progCard)
+progTrack.Size = UDim2.new(1,-20,0,5)
+progTrack.Position = UDim2.new(0,10,0,22)
+progTrack.BackgroundColor3 = Color3.fromRGB(22,20,44)
+progTrack.BorderSizePixel = 0
+progTrack.ZIndex = 11
+corner(progTrack, 3)
+
+local progFill = Instance.new("Frame", progTrack)
+progFill.Size = UDim2.new(0,0,1,0)
+progFill.BackgroundColor3 = C.ACCENT
+progFill.BorderSizePixel = 0
+progFill.ZIndex = 12
+corner(progFill, 3)
+local pGrad = Instance.new("UIGradient", progFill)
+pGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.ACCENT),
+    ColorSequenceKeypoint.new(1, C.ACCENT2),
 })
 
-Movement:CreateSlider({
-   Name = "Normal Speed",
-   Range = {16, 200},
-   Increment = 1,
-   CurrentValue = 29,
-   Callback = function(Value)
-      walkSpeedValue = Value
-   end,
-})
+-- ============================
+-- SPEED PAGE
+-- ============================
+secHeader(pgSpeed, "SPEED MODES", 4)
 
-Movement:CreateToggle({
-   Name = "Infinite Jump",
-   CurrentValue = false,
-   Callback = function(Value)
-      getgenv().InfJump = Value
-      game:GetService("UserInputService").JumpRequest:Connect(function()
-         if getgenv().InfJump then
-            game.Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid"):ChangeState("Jumping")
-         end
-      end)
-   end,
-})
+-- Info card
+local infoCard = Instance.new("Frame", pgSpeed)
+infoCard.Size = UDim2.new(1,-16,0,52)
+infoCard.Position = UDim2.new(0,8,0,22)
+infoCard.BackgroundColor3 = C.CARD
+infoCard.BorderSizePixel = 0
+infoCard.ZIndex = 10
+corner(infoCard, 8)
+stroke(infoCard, C.ACCENT, 1)
 
--- --- COMBAT ---
-Combat:CreateSection("Battle Features")
+local infoTxt = Instance.new("TextLabel", infoCard)
+infoTxt.Size = UDim2.new(1,-16,1,0)
+infoTxt.Position = UDim2.new(0,8,0,0)
+infoTxt.BackgroundTransparency = 1
+infoTxt.Text = "Normal ON = base speed active\nSteal Speed = 30 (holding) / 60 (free)"
+infoTxt.TextColor3 = C.SUB
+infoTxt.Font = Enum.Font.Gotham
+infoTxt.TextSize = 9
+infoTxt.TextXAlignment = Enum.TextXAlignment.Left
+infoTxt.TextWrapped = true
+infoTxt.ZIndex = 11
 
-Combat:CreateToggle({
-   Name = "Bat Aimbot",
-   CurrentValue = false,
-   Callback = function(Value)
-      getgenv().BatAimbot = Value
-      -- Itt fut a háttérben az eredeti aimbot logikád
-   end,
-})
+toggleCard(pgSpeed, "Normal Speed (16)",  "NORMAL_SPEED", 2, function(on)
+    if on then
+        SPD_set(16)
+    else
+        CFG.STEAL_SPEED = false
+        CFG.SPRINT_SPEED = false
+        SPD_disable()
+    end
+end)
 
-Combat:CreateToggle({
-   Name = "Anti Ragdoll",
-   CurrentValue = false,
-   Callback = function(Value)
-      getgenv().AntiRagdoll = Value
-      -- Anti-Ragdoll loop
-   end,
-})
+toggleCard(pgSpeed, "Steal Speed (30/60)", "STEAL_SPEED", 3, function(on)
+    if on then
+        if not CFG.NORMAL_SPEED then CFG.NORMAL_SPEED = true end
+        CFG.SPRINT_SPEED = false
+    end
+end)
 
--- --- VISUALS ---
-Visuals:CreateSection("ESP Settings")
+toggleCard(pgSpeed, "Sprint Speed (60)",   "SPRINT_SPEED", 4, function(on)
+    if on then
+        CFG.STEAL_SPEED = false
+        SPD_set(60)
+    else
+        if CFG.NORMAL_SPEED then SPD_set(16) else SPD_disable() end
+    end
+end)
 
-Visuals:CreateToggle({
-   Name = "Player ESP",
-   CurrentValue = false,
-   Callback = function(Value)
-      -- Kék ESP Boxok megjelenítése
-   end,
-})
+-- ============================
+-- MOVEMENT PAGE
+-- ============================
+secHeader(pgMove, "MOVEMENT", 4)
+toggleCard(pgMove, "Infinite Jump",  "INF_JUMP",  0)
+toggleCard(pgMove, "Tall Jump",      "TALL_JUMP", 1)
+toggleCard(pgMove, "Slow Mo",        "SLOW_MO",   2, function(on) doSlowFall(on) end)
+toggleCard(pgMove, "TP to Base",     "TP_BASE",   3, function(on)
+    if on then CFG.TP_BASE = false; task.spawn(doTPBase) end
+end)
 
--- --- MISC ---
-Misc:CreateSection("Auto Steal & More")
+-- ============================
+-- DEFENSE PAGE
+-- ============================
+secHeader(pgDefense, "DEFENSE", 4)
+toggleCard(pgDefense, "Anti Ragdoll",  "ANTI_RAGDOLL", 0, function(on)
+    if on then initAR() end
+end)
+toggleCard(pgDefense, "Anti Trap",     "ANTI_TRAP",    1)
+toggleCard(pgDefense, "Anti Sentry",   "ANTI_SENTRY",  2)
 
-Misc:CreateToggle({
-   Name = "Auto Steal",
-   CurrentValue = false,
-   Callback = function(Value)
-      getgenv().AutoSteal = Value
-   end,
-})
+secHeader(pgDefense, "RAGDOLL TP", 4+3*46+8)
+local tpDirCard = Instance.new("Frame", pgDefense)
+tpDirCard.Size = UDim2.new(1,-16,0,44)
+tpDirCard.Position = UDim2.new(0,8,0,3*46+30)
+tpDirCard.BackgroundColor3 = C.CARD
+tpDirCard.BorderSizePixel = 0
+tpDirCard.ZIndex = 10
+corner(tpDirCard, 8)
+stroke(tpDirCard, C.BORDER, 1)
 
-Misc:CreateSlider({
-   Name = "Steal Speed",
-   Range = {16, 100},
-   Increment = 1,
-   CurrentValue = 28,
-   Callback = function(Value)
-      getgenv().StealSpeedValue = Value
-   end,
-})
+local tpDirLbl = Instance.new("TextLabel", tpDirCard)
+tpDirLbl.Size = UDim2.new(0.5,0,1,0)
+tpDirLbl.Position = UDim2.new(0,10,0,0)
+tpDirLbl.BackgroundTransparency = 1
+tpDirLbl.Text = "TP Direction:"
+tpDirLbl.TextColor3 = C.TEXT
+tpDirLbl.Font = Enum.Font.GothamBold
+tpDirLbl.TextSize = 11
+tpDirLbl.TextXAlignment = Enum.TextXAlignment.Left
+tpDirLbl.ZIndex = 11
 
-Rayfield:Notify({
-   Title = "Koma's Duel v3.0",
-   Content = "Minden funkció készen áll!",
-   Duration = 5,
-   Image = 4483362458,
-})
+local tpDir = "Left"
+local tpDirBtn = Instance.new("TextButton", tpDirCard)
+tpDirBtn.Size = UDim2.new(0,80,0,26)
+tpDirBtn.Position = UDim2.new(1,-88,0.5,-13)
+tpDirBtn.BackgroundColor3 = C.ACCENT
+tpDirBtn.Text = "LEFT"
+tpDirBtn.TextColor3 = C.WHITE
+tpDirBtn.Font = Enum.Font.GothamBold
+tpDirBtn.TextSize = 10
+tpDirBtn.ZIndex = 12
+corner(tpDirBtn, 6)
+tpDirBtn.MouseButton1Click:Connect(function()
+    tpDir = tpDir == "Left" and "Right" or "Left"
+    tpDirBtn.Text = tpDir:upper()
+    tw(tpDirBtn, {BackgroundColor3 = tpDir=="Left" and C.ACCENT or C.ACCENT2}, 0.15)
+end)
+
+-- ============================
+-- VISUALS PAGE
+-- ============================
+secHeader(pgVisuals, "VISUALS", 4)
+toggleCard(pgVisuals, "Player ESP",    "ESP_PLAYERS", 0, function(on) doPlayerESP(on) end)
+
+-- ============================
+-- SETTINGS PAGE
+-- ============================
+secHeader(pgSettings, "GRAB", 4)
+
+sliderCard(pgSettings, "Grab Delay", 0.1, 16, CFG.GRAB_DELAY, 0, 0.1, function(v)
+    CFG.GRAB_DELAY = v
+end)
+
+sliderCard(pgSettings, "Grab Radius", 5, 80, CFG.GRAB_RADIUS, 1, 1, function(v)
+    CFG.GRAB_RADIUS = v
+    updateCircle()
+end)
+
+secHeader(pgSettings, "JUMP", 4+2*56+16)
+sliderCard(pgSettings, "Jump Power",  20, 150, CFG.JUMP_POWER, 3, 1, function(v) CFG.JUMP_POWER = v end)
+sliderCard(pgSettings, "Fall Cap",     5,  80, CFG.FALL_CAP,   4, 1, function(v) CFG.FALL_CAP   = v end)
+
+secHeader(pgSettings, "AIMBOT", 4+5*56+32)
+sliderCard(pgSettings, "Aimbot Range",  10, 120, CFG.AIMBOT_DIST,   6, 1, function(v) CFG.AIMBOT_DIST = v end)
+sliderCard(pgSettings, "Follow Speed",  10,  90, CFG.FOLLOW_SPEED,  7, 1, function(v) CFG.FOLLOW_SPEED = v end)
+
+secHeader(pgSettings, "DEFENSE", 4+8*56+48)
+sliderCard(pgSettings, "Ragdoll TP Dist", 3, 25, CFG.RAGDOLL_TP_DIST, 9, 1, function(v) CFG.RAGDOLL_TP_DIST = v end)
+
+-- ==================================================
+-- NOTIFICATION TOAST
+-- ==================================================
+local function notif(title, body, col, dur)
+    dur = dur or 2.5
+    col = col or C.ACCENT
+    task.spawn(function()
+        local n = Instance.new("Frame", SG)
+        n.Size = UDim2.fromOffset(255, 52)
+        n.Position = UDim2.new(1, 10, 0.88, 0)
+        n.BackgroundColor3 = C.PANEL
+        n.BorderSizePixel = 0
+        n.ZIndex = 100
+        corner(n, 8)
+        stroke(n, col, 1.5)
+
+        local bar = Instance.new("Frame", n)
+        bar.Size = UDim2.fromOffset(3, 38)
+        bar.Position = UDim2.new(0, 6, 0, 7)
+        bar.BackgroundColor3 = col
+        bar.BorderSizePixel = 0
+        bar.ZIndex = 101
+        corner(bar, 2)
+
+        local t1 = Instance.new("TextLabel", n)
+        t1.Size = UDim2.new(1,-18,0,20)
+        t1.Position = UDim2.new(0,16,0,5)
+        t1.BackgroundTransparency = 1
+        t1.Text = title
+        t1.TextColor3 = col
+        t1.Font = Enum.Font.GothamBold
+        t1.TextSize = 11
+        t1.TextXAlignment = Enum.TextXAlignment.Left
+        t1.ZIndex = 101
+
+        local t2 = Instance.new("TextLabel", n)
+        t2.Size = UDim2.new(1,-18,0,16)
+        t2.Position = UDim2.new(0,16,0,26)
+        t2.BackgroundTransparency = 1
+        t2.Text = body
+        t2.TextColor3 = C.SUB
+        t2.Font = Enum.Font.Gotham
+        t2.TextSize = 9
+        t2.TextXAlignment = Enum.TextXAlignment.Left
+        t2.ZIndex = 101
+
+        tw(n, {Position=UDim2.new(1,-265,0.88,0)}, 0.28, Enum.EasingStyle.Back)
+        task.wait(dur)
+        tw(n, {Position=UDim2.new(1,10,0.88,0)}, 0.22)
+        task.wait(0.25)
+        n:Destroy()
+    end)
+end
+
+-- ==================================================
+-- SPEED SYSTEM
+-- ==================================================
+local spdConn2 = nil
+
+function SPD_set(val)
+    if spdConn2 then spdConn2:Disconnect() end
+    spdConn2 = RunService.Stepped:Connect(function()
+        local c = LP.Character
+        if not c then return end
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        local root = c:FindFirstChild("HumanoidRootPart")
+        if not hum or not root then return end
+        if hum:GetState() ~= Enum.HumanoidStateType.Running then return end
+        local md = hum.MoveDirection
+        if md.Magnitude > 0 then
+            root.AssemblyLinearVelocity = Vector3.new(
+                md.X * val,
+                root.AssemblyLinearVelocity.Y,
+                md.Z * val
+            )
+        end
+    end)
+end
+
+function SPD_disable()
+    if spdConn2 then spdConn2:Disconnect(); spdConn2 = nil end
+end
+
+-- Smart steal speed: 30 when holding brainrot tool, 60 when free
+RunService.Heartbeat:Connect(function()
+    if not CFG.NORMAL_SPEED then return end
+    if CFG.SPRINT_SPEED then return end
+    if not CFG.STEAL_SPEED then
+        -- just normal 16
+        return
+    end
+    -- STEAL_SPEED active: check if holding tool
+    local c = LP.Character
+    if not c then return end
+    local root = c:FindFirstChild("HumanoidRootPart")
+    local hum  = c:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+    if hum:GetState() ~= Enum.HumanoidStateType.Running then return end
+    local md = hum.MoveDirection
+    if md.Magnitude <= 0 then return end
+    local spd = hasTool() and 30 or 60
+    root.AssemblyLinearVelocity = Vector3.new(
+        md.X * spd,
+        root.AssemblyLinearVelocity.Y,
+        md.Z * spd
+    )
+end)
+
+LP.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    if CFG.NORMAL_SPEED and not CFG.STEAL_SPEED and not CFG.SPRINT_SPEED then
+        SPD_set(16)
+    elseif CFG.SPRINT_SPEED then
+        SPD_set(60)
+    end
+end)
+
+-- ==================================================
+-- INFINITE JUMP
+-- ==================================================
+local lastJump = 0
+UserInputService.JumpRequest:Connect(function()
+    if CFG.INF_JUMP then
+        local hrp = getHRP()
+        if not hrp then return end
+        local v = hrp.AssemblyLinearVelocity
+        hrp.AssemblyLinearVelocity = Vector3.new(v.X, CFG.JUMP_POWER, v.Z)
+        lastJump = tick()
+    elseif CFG.TALL_JUMP and tick()-lastJump > 0.4 then
+        local hrp = getHRP()
+        if not hrp then return end
+        hrp.AssemblyLinearVelocity = Vector3.new(
+            hrp.AssemblyLinearVelocity.X, 88,
+            hrp.AssemblyLinearVelocity.Z
+        )
+        lastJump = tick()
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if not CFG.INF_JUMP then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    local v = hrp.AssemblyLinearVelocity
+    if v.Y < -CFG.FALL_CAP then
+        hrp.AssemblyLinearVelocity = Vector3.new(v.X, -CFG.FALL_CAP, v.Z)
+    end
+end)
+
+-- ==================================================
+-- SLOW FALL
+-- ==================================================
+local slowAtt, slowForce
+function doSlowFall(on)
+    local c = LP.Character
+    local root = c and c:FindFirstChild("HumanoidRootPart")
+    if on and root then
+        slowAtt = slowAtt or Instance.new("Attachment", root)
+        slowAtt.Name = "KSlow"
+        if not slowForce then
+            slowForce = Instance.new("VectorForce", root)
+            slowForce.Attachment0 = slowAtt
+            slowForce.RelativeTo = Enum.ActuatorRelativeTo.World
+            slowForce.Enabled = true
+        end
+        task.spawn(function()
+            while CFG.SLOW_MO and slowForce and slowForce.Parent do
+                if root.AssemblyLinearVelocity.Y < -5 then
+                    local mass = 0
+                    for _, p in pairs(c:GetDescendants()) do
+                        if p:IsA("BasePart") then mass = mass + p:GetMass() end
+                    end
+                    slowForce.Force = Vector3.new(0, mass*WS.Gravity*0.93, 0)
+                else
+                    slowForce.Force = Vector3.zero
+                end
+                task.wait(0.08)
+            end
+            if slowForce then slowForce:Destroy(); slowForce=nil end
+            if slowAtt   then slowAtt:Destroy();   slowAtt=nil   end
+        end)
+    else
+        if slowForce then slowForce:Destroy(); slowForce=nil end
+        if slowAtt   then slowAtt:Destroy();   slowAtt=nil   end
+    end
+end
+
+-- ==================================================
+-- TP TO BASE
+-- ==================================================
+function doTPBase()
+    local plots = WS:FindFirstChild("Plots")
+    if not plots then return end
+    for _, plot in ipairs(plots:GetChildren()) do
+        if plot:IsA("Model") then
+            local sign = plot:FindFirstChild("PlotSign")
+            if sign then
+                local yb = sign:FindFirstChild("YourBase")
+                if yb and yb:IsA("BillboardGui") and yb.Enabled then
+                    local hrp = getHRP()
+                    if hrp then
+                        hrp.CFrame = CFrame.new(plot:GetPivot().Position + Vector3.new(0,5,0))
+                        notif("TP Base", "Teleported to your base!", C.GREEN)
+                        return
+                    end
+                end
+            end
+        end
+    end
+    notif("TP Base", "Could not find base!", C.RED)
+end
+
+-- ==================================================
+-- SPIN BOT
+-- ==================================================
+RunService.Heartbeat:Connect(function()
+    if CFG.SPIN_BOT then
+        if not spinConn then
+            spinConn = RunService.RenderStepped:Connect(function()
+                if not CFG.SPIN_BOT then spinConn:Disconnect(); spinConn=nil; return end
+                local hrp = getHRP()
+                if hrp then
+                    local v = hrp.AssemblyLinearVelocity
+                    hrp.AssemblyAngularVelocity = Vector3.new(0, math.rad(7200), 0)
+                    hrp.AssemblyLinearVelocity  = v
+                end
+            end)
+        end
+    else
+        if spinConn then spinConn:Disconnect(); spinConn=nil end
+        local hrp = getHRP()
+        if hrp then hrp.AssemblyAngularVelocity = Vector3.zero end
+    end
+end)
+
+-- ==================================================
+-- AIMBOT FOLLOW (improved - smooth predict)
+-- ==================================================
+local aimbotConn = nil
+RunService.Heartbeat:Connect(function()
+    if not CFG.AIMBOT_FOLLOW then
+        if aimbotConn then aimbotConn:Disconnect(); aimbotConn=nil end
+        return
+    end
+    local hrp = getHRP()
+    if not hrp then return end
+
+    -- Find nearest player within range
+    local nearest, nearDist = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local c = p.Character
+            local eh = c and c:FindFirstChild("HumanoidRootPart")
+            if eh then
+                local d = (hrp.Position - eh.Position).Magnitude
+                if d < nearDist and d <= CFG.AIMBOT_DIST then
+                    nearest = p; nearDist = d
+                end
+            end
+        end
+    end
+
+    if not nearest then return end
+    local tHRP = nearest.Character and nearest.Character:FindFirstChild("HumanoidRootPart")
+    if not tHRP then return end
+
+    -- Face toward target smoothly
+    local lookAt = CFrame.new(hrp.Position, Vector3.new(tHRP.Position.X, hrp.Position.Y, tHRP.Position.Z))
+    hrp.CFrame = hrp.CFrame:Lerp(lookAt, 0.18)
+
+    if nearDist <= 5 then
+        hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
+        return
+    end
+
+    local dir = (tHRP.Position - hrp.Position)
+    dir = Vector3.new(dir.X, 0, dir.Z).Unit
+    hrp.AssemblyLinearVelocity = Vector3.new(
+        dir.X * CFG.FOLLOW_SPEED,
+        hrp.AssemblyLinearVelocity.Y,
+        dir.Z * CFG.FOLLOW_SPEED
+    )
+end)
+
+-- ==================================================
+-- AUTO HIT
+-- ==================================================
+task.spawn(function()
+    while true do
+        task.wait(0.08)
+        if not CFG.AUTO_HIT then continue end
+        local c = LP.Character
+        if not c then continue end
+        local tool = c:FindFirstChildOfClass("Tool")
+        if tool then pcall(function() tool:Activate() end) end
+    end
+end)
+
+-- ==================================================
+-- ANTI TRAP
+-- ==================================================
+local processedTraps = {}
+task.spawn(function()
+    while task.wait(4) do
+        if not CFG.ANTI_TRAP then continue end
+        for _, obj in pairs(WS:GetDescendants()) do
+            if obj:IsA("Model") and
+               (obj.Name=="Trap" or obj.Name:lower():find("trap")) and
+               not processedTraps[obj] then
+                processedTraps[obj] = true
+                pcall(function()
+                    for _, p in pairs(obj:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide=false; p.CanTouch=false end
+                        if p:IsA("Script")   then p:Destroy() end
+                    end
+                end)
+            end
+        end
+    end
+end)
+
+-- ==================================================
+-- ANTI SENTRY
+-- ==================================================
+task.spawn(function()
+    while task.wait(0.4) do
+        if not CFG.ANTI_SENTRY then continue end
+        local hrp = getHRP()
+        if not hrp then continue end
+        for _, obj in pairs(WS:GetChildren()) do
+            if obj.Name:find("Sentry") then
+                local pivot
+                pcall(function()
+                    pivot = obj:IsA("Model") and obj:GetPivot().Position
+                          or obj:IsA("BasePart") and obj.Position
+                end)
+                if pivot and (pivot-hrp.Position).Magnitude < 65 then
+                    pcall(function()
+                        if obj:IsA("Model") and obj.PrimaryPart then
+                            obj.PrimaryPart.CFrame = CFrame.new(0,-500,0)
+                        elseif obj:IsA("BasePart") then
+                            obj.CFrame = CFrame.new(0,-500,0)
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end)
+
+-- ==================================================
+-- ANTI RAGDOLL + TP BACK
+-- ==================================================
+local Frozen = false
+local DisabledRemotes = {}
+local RemWatcher = nil
+local BlockedStates = {
+    [Enum.HumanoidStateType.Ragdoll]     = true,
+    [Enum.HumanoidStateType.FallingDown] = true,
+    [Enum.HumanoidStateType.Physics]     = true,
+    [Enum.HumanoidStateType.Dead]        = true,
+}
+
+local function doRagdollTP()
+    local hrp = getHRP()
+    if not hrp then return end
+    local dir = tpDir == "Left" and -1 or 1
+    local newPos = hrp.Position + hrp.CFrame.RightVector * dir * CFG.RAGDOLL_TP_DIST
+    hrp.CFrame = CFrame.new(newPos + Vector3.new(0, 2, 0))
+end
+
+local function ForceNorm(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local hrp  = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp then return end
+    hum.Health = hum.MaxHealth
+    hum:ChangeState(Enum.HumanoidStateType.RunningNoPhysics)
+    if not Frozen then
+        Frozen = true
+        hrp.Anchored = true
+        hrp.AssemblyLinearVelocity  = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        -- TP back
+        task.spawn(doRagdollTP)
+    end
+end
+
+local function RelFreeze(char)
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if hrp and Frozen then hrp.Anchored=false; Frozen=false end
+end
+
+local function KillRemote(remote)
+    if not getconnections or not remote:IsA("RemoteEvent") then return end
+    if DisabledRemotes[remote] then return end
+    local name = remote.Name:lower()
+    for _, kw in ipairs({"useitem","combatservice","ragdoll"}) do
+        if name:find(kw) then
+            DisabledRemotes[remote] = {}
+            for _, c in ipairs(getconnections(remote.OnClientEvent)) do
+                if c.Disable then
+                    c:Disable()
+                    table.insert(DisabledRemotes[remote], c)
+                end
+            end
+            break
+        end
+    end
+end
+
+function initAR()
+    local char = LP.Character
+    if not char then return end
+    local hum = char:WaitForChild("Humanoid", 10)
+    if not hum then return end
+    for state in pairs(BlockedStates) do hum:SetStateEnabled(state, false) end
+    hum.StateChanged:Connect(function(_, new)
+        if CFG.ANTI_RAGDOLL and BlockedStates[new] then ForceNorm(char) end
+    end)
+    RunService.Stepped:Connect(function()
+        if not CFG.ANTI_RAGDOLL then RelFreeze(char); return end
+        if BlockedStates[hum:GetState()] then ForceNorm(char)
+        else RelFreeze(char) end
+        hum.Health = hum.MaxHealth
+    end)
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do KillRemote(obj) end
+    if RemWatcher then RemWatcher:Disconnect() end
+    RemWatcher = ReplicatedStorage.DescendantAdded:Connect(KillRemote)
+end
+
+LP.CharacterAdded:Connect(function(char)
+    task.wait(0.5)
+    if CFG.ANTI_RAGDOLL then initAR() end
+end)
+
+-- ==================================================
+-- PLAYER ESP
+-- ==================================================
+local espBoxes = {}
+function doPlayerESP(on)
+    for _, h in pairs(espBoxes) do h:Destroy() end
+    espBoxes = {}
+    if not on then return end
+    task.spawn(function()
+        while CFG.ESP_PLAYERS do
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then
+                    local c = p.Character
+                    if c and not espBoxes[p] then
+                        local h = Instance.new("SelectionBox")
+                        h.Adornee = c
+                        h.Color3 = C.ACCENT
+                        h.LineThickness = 0.035
+                        h.SurfaceTransparency = 0.82
+                        h.SurfaceColor3 = C.ACCENT
+                        h.Parent = WS
+                        espBoxes[p] = h
+                    end
+                end
+            end
+            -- Clean up disconnected players
+            for p, h in pairs(espBoxes) do
+                if not p.Character then h:Destroy(); espBoxes[p]=nil end
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+-- ==================================================
+-- ANIMAL SCANNER & STEAL
+-- ==================================================
+local AnimData = {}
+pcall(function()
+    AnimData = require(ReplicatedStorage:WaitForChild("Datas"):WaitForChild("Animals"))
+end)
+
+local allAnimals  = {}
+local promptCache = {}
+local stealCacheT = {}
+
+local function isMyBase(plotName)
+    local plot = WS.Plots:FindFirstChild(plotName)
+    if not plot then return false end
+    local sign = plot:FindFirstChild("PlotSign")
+    if sign then
+        local yb = sign:FindFirstChild("YourBase")
+        if yb and yb:IsA("BillboardGui") then return yb.Enabled end
+    end
+    return false
+end
+
+local function scanPlot(plot)
+    if not plot or not plot:IsA("Model") then return end
+    if isMyBase(plot.Name) then return end
+    local pots = plot:FindFirstChild("AnimalPodiums")
+    if not pots then return end
+    for _, pod in ipairs(pots:GetChildren()) do
+        if pod:IsA("Model") and pod:FindFirstChild("Base") then
+            local aName = "Unknown"
+            local sp = pod.Base:FindFirstChild("Spawn")
+            if sp then
+                for _, ch in ipairs(sp:GetChildren()) do
+                    if ch:IsA("Model") and ch.Name ~= "PromptAttachment" then
+                        aName = ch.Name
+                        local ad = AnimData[aName]
+                        if ad and ad.DisplayName then aName = ad.DisplayName end
+                        break
+                    end
+                end
+            end
+            table.insert(allAnimals, {
+                name = aName,
+                plot = plot.Name,
+                slot = pod.Name,
+                worldPosition = pod:GetPivot().Position,
+                uid = plot.Name .. "_" .. pod.Name,
+            })
+        end
+    end
+end
+
+local function initScanner()
+    task.wait(2)
+    local plots = WS:WaitForChild("Plots", 5)
+    if not plots then return end
+    for _, p in ipairs(plots:GetChildren()) do if p:IsA("Model") then scanPlot(p) end end
+    plots.ChildAdded:Connect(function(p)
+        if p:IsA("Model") then task.wait(0.5); scanPlot(p) end
+    end)
+    task.spawn(function()
+        while task.wait(5) do
+            allAnimals = {}
+            for _, p in ipairs(plots:GetChildren()) do if p:IsA("Model") then scanPlot(p) end end
+        end
+    end)
+end
+
+local function findPrompt(animal)
+    if not animal then return nil end
+    local cp = promptCache[animal.uid]
+    if cp and cp.Parent then return cp end
+    local plot = WS.Plots:FindFirstChild(animal.plot)
+    if not plot then return nil end
+    local pots = plot:FindFirstChild("AnimalPodiums")
+    if not pots then return nil end
+    local pod = pots:FindFirstChild(animal.slot)
+    if not pod then return nil end
+    local base = pod:FindFirstChild("Base")
+    if not base then return nil end
+    local sp = base:FindFirstChild("Spawn")
+    if not sp then return nil end
+    local att = sp:FindFirstChild("PromptAttachment")
+    if not att then return nil end
+    for _, p in ipairs(att:GetChildren()) do
+        if p:IsA("ProximityPrompt") then
+            promptCache[animal.uid] = p
+            return p
+        end
+    end
+    return nil
+end
+
+local function buildStealT(prompt)
+    if stealCacheT[prompt] then return end
+    local data = {hold={}, trigger={}, ready=true}
+    local ok1, c1 = pcall(getconnections, prompt.PromptButtonHoldBegan)
+    if ok1 and type(c1)=="table" then
+        for _, c in ipairs(c1) do if type(c.Function)=="function" then table.insert(data.hold, c.Function) end end
+    end
+    local ok2, c2 = pcall(getconnections, prompt.Triggered)
+    if ok2 and type(c2)=="table" then
+        for _, c in ipairs(c2) do if type(c.Function)=="function" then table.insert(data.trigger, c.Function) end end
+    end
+    if #data.hold>0 or #data.trigger>0 then stealCacheT[prompt] = data end
+end
+
+local function execStealT(prompt)
+    local data = stealCacheT[prompt]
+    if not data or not data.ready then return false end
+    data.ready = false
+    isStealing = true
+    stealProg = 0
+    task.spawn(function()
+        for _, fn in ipairs(data.hold) do task.spawn(fn) end
+        local st = tick()
+        local dur = math.max(0.3, CFG.GRAB_DELAY)
+        while tick()-st < dur do
+            stealProg = (tick()-st)/dur
+            task.wait(0.03)
+        end
+        stealProg = 1
+        for _, fn in ipairs(data.trigger) do task.spawn(fn) end
+        task.wait(0.08)
+        data.ready = true
+        task.wait(0.2)
+        isStealing = false
+        stealProg = 0
+    end)
+    return true
+end
+
+local function attemptSteal(prompt)
+    if not prompt or not prompt.Parent then return end
+    buildStealT(prompt)
+    if not stealCacheT[prompt] then
+        pcall(fireproximityprompt, prompt)
+        return
+    end
+    execStealT(prompt)
+end
+
+local function getNearestAnimal()
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local nearest, minD = nil, math.huge
+    for _, a in ipairs(allAnimals) do
+        if not isMyBase(a.plot) and a.worldPosition then
+            local d = (hrp.Position - a.worldPosition).Magnitude
+            if d < minD then minD=d; nearest=a end
+        end
+    end
+    return nearest
+end
+
+-- Auto grab loop with configurable delay
+local lastStealAttempt = 0
+RunService.Heartbeat:Connect(function()
+    if not CFG.AUTO_GRAB or isStealing then return end
+    if tick() - lastStealAttempt < CFG.GRAB_DELAY then return end
+    local target = getNearestAnimal()
+    if not target then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    if (hrp.Position-target.worldPosition).Magnitude > CFG.GRAB_RADIUS then return end
+    local prompt = promptCache[target.uid]
+    if not prompt or not prompt.Parent then prompt = findPrompt(target) end
+    if prompt then
+        lastStealAttempt = tick()
+        attemptSteal(prompt)
+    end
+end)
+
+-- Progress bar
+task.spawn(function()
+    while true do
+        task.wait(0.03)
+        TweenService:Create(progFill, TweenInfo.new(0.07), {
+            Size = UDim2.new(isStealing and stealProg or 0, 0, 1, 0)
+        }):Play()
+    end
+end)
+
+-- ==================================================
+-- STEAL CIRCLE
+-- ==================================================
+local circleParts = {}
+local CN = 60
+
+function updateCircle()
+    for _, p in ipairs(circleParts) do pcall(function() p:Destroy() end) end
+    circleParts = {}
+    if not CFG.AUTO_GRAB then return end
+    local r = CFG.GRAB_RADIUS
+    local pts = {}
+    for i=0,CN-1 do
+        local a = math.rad(i*360/CN)
+        table.insert(pts, Vector3.new(math.cos(a)*r, 0, math.sin(a)*r))
+    end
+    for i=1,#pts do
+        local n=i%#pts+1
+        local p1,p2=pts[i],pts[n]
+        local part=Instance.new("Part")
+        part.Anchored=true; part.CanCollide=false
+        part.Size=Vector3.new((p2-p1).Magnitude,0.15,0.2)
+        part.Color=C.ACCENT; part.Material=Enum.Material.Neon
+        part.Transparency=0.3; part.Parent=WS
+        table.insert(circleParts,part)
+    end
+end
+
+RunService:BindToRenderStep("KV4Circle", Enum.RenderPriority.Camera.Value+1, function()
+    local hrp=getHRP()
+    if not hrp or not CFG.AUTO_GRAB then
+        for _,p in ipairs(circleParts) do p.Transparency=1 end; return
+    end
+    local r=CFG.GRAB_RADIUS
+    local pts={}
+    for i=0,CN-1 do
+        local a=math.rad(i*360/CN)
+        table.insert(pts,Vector3.new(math.cos(a)*r,0,math.sin(a)*r))
+    end
+    for i,part in ipairs(circleParts) do
+        part.Transparency=0.28
+        local n=i%#pts+1
+        local p1,p2=pts[i],pts[n]
+        local center=(p1+p2)/2+hrp.Position
+        part.CFrame=CFrame.new(center,center+Vector3.new(p2.X-p1.X,0,p2.Z-p1.Z))*CFrame.Angles(0,math.pi/2,0)
+    end
+end)
+
+LP.CharacterAdded:Connect(function()
+    task.wait(0.5); updateCircle()
+end)
+
+-- ==================================================
+-- AUTO DUEL
+-- ==================================================
+local duelPath,duelIdx,duelMoving,duelConn={},1,false,nil
+local duelWait,duelDone=false,false
+
+RunService.Heartbeat:Connect(function()
+    local c=LP.Character
+    local hum=c and c:FindFirstChildOfClass("Humanoid")
+    if hum and hum.WalkSpeed<23 and duelWait and not duelDone then
+        task.wait(0.3); duelWait=false; duelDone=true
+    end
+end)
+
+function stopDuel()
+    if duelConn then duelConn:Disconnect() end
+    duelMoving=false; duelWait=false; duelDone=false
+end
+
+function startDuel()
+    local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    duelMoving=true; duelDone=false
+    if (root.Position-Vector3.new(-475,-7,96)).Magnitude >
+       (root.Position-Vector3.new(-474,-7,23)).Magnitude then
+        duelPath={
+            {position=Vector3.new(-475,-7,96),speed=59},
+            {position=Vector3.new(-483,-5,95),speed=59},
+            {position=Vector3.new(-487,-5,95),speed=55},
+            {position=Vector3.new(-492,-5,95),speed=55},
+            {position=Vector3.new(-473,-7,95),speed=29},
+            {position=Vector3.new(-473,-7,11),speed=29},
+        }
+    else
+        duelPath={
+            {position=Vector3.new(-474,-7,23),speed=55},
+            {position=Vector3.new(-484,-5,24),speed=55},
+            {position=Vector3.new(-488,-5,24),speed=55},
+            {position=Vector3.new(-493,-5,25),speed=55},
+            {position=Vector3.new(-473,-7,25),speed=29},
+            {position=Vector3.new(-474,-7,112),speed=29},
+        }
+    end
+    duelIdx=1
+    if duelConn then duelConn:Disconnect() end
+    duelConn=RunService.Stepped:Connect(function()
+        if not CFG.AUTO_DUEL or not duelMoving or duelWait then return end
+        local r=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not r then return end
+        local wp=duelPath[duelIdx]
+        if not wp then stopDuel(); return end
+        local d=(r.Position-wp.position).Magnitude
+        if d<5 then
+            if (duelIdx==4 or duelIdx==6) and not duelDone then
+                duelWait=true; r.AssemblyLinearVelocity=Vector3.zero; return
+            end
+            if duelIdx==#duelPath then stopDuel(); return end
+            duelIdx=duelIdx+1
+        else
+            local dir=(wp.position-r.Position).Unit
+            r.AssemblyLinearVelocity=Vector3.new(dir.X*wp.speed,r.AssemblyLinearVelocity.Y,dir.Z*wp.speed)
+        end
+    end)
+end
+
+-- ==================================================
+-- INIT
+-- ==================================================
+task.spawn(initScanner)
+if LP.Character then updateCircle() end
+
+task.wait(0.8)
+notif("KOMA'S HUB v4.0", "Duels Edition loaded!", C.ACCENT)
+print("KOMA'S HUB v4.0 - LOADED OK")
